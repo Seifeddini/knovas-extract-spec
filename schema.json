@@ -105,6 +105,47 @@
               "text":    { "type": "string" }
             }
           }
+        },
+        "tables": {
+          "type": ["array", "null"],
+          "description": "Structured tables detected in the document. Null when the source format does not support table extraction (RTF/EML/MSG/TXT) or when no tables were detected. Each entry preserves headers + row data + best-effort provenance (page, bbox). Downstream consumers decide how to serialize the structure into embedding chunks; the spec commits only to preserving what was there.",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "required": ["client_table_hint", "headers", "rows"],
+            "additionalProperties": false,
+            "properties": {
+              "client_table_hint": {
+                "type": "string",
+                "description": "Stable extractor-supplied identifier for downstream correlation (e.g. 'pdf_p3_t0'). This is a label only; server-side consumers derive their own canonical id from (tenant, document, this hint, table_index) — never trust client_table_hint as a security boundary.",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "title": { "type": ["string", "null"], "maxLength": 512 },
+              "headers": {
+                "type": "array",
+                "items": { "type": "string", "maxLength": 512 },
+                "maxItems": 64
+              },
+              "rows": {
+                "type": "array",
+                "maxItems": 5000,
+                "items": {
+                  "type": "array",
+                  "items": { "type": "string", "maxLength": 1024 },
+                  "maxItems": 64
+                }
+              },
+              "page": { "type": ["integer", "null"], "minimum": 1, "maximum": 100000 },
+              "bbox": {
+                "type": ["array", "null"],
+                "description": "Optional [x0, y0, x1, y1] bounding box in the source page's coordinate system.",
+                "items": { "type": "number" },
+                "minItems": 4,
+                "maxItems": 4
+              }
+            }
+          }
         }
       }
     },

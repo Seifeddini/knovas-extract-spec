@@ -6,9 +6,9 @@
 # after adding/removing/replacing a fixture (and update the per-entry tags /
 # adversarial `expected`/`provenance` fields by hand).
 
-spec_version: 1.0.0
-corpus_version: 2026.06.25
-last_updated: '2026-06-25'
+spec_version: 1.1.0
+corpus_version: 2026.07.03
+last_updated: '2026-07-03'
 
 tolerances:
   text_levenshtein_pct: 0.5
