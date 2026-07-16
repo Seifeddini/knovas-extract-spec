@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://knovas.ch/schemas/extraction/v1/extraction-result.json",
   "title": "ExtractionResult",
-  "description": "Output of a knovas-extract-<lang> implementation for one input document. Every language implementation MUST produce JSON conforming to this schema (cross-validated by golden-corpus tests).",
+  "description": "Output of a knovas-extract-<lang> implementation for one input document. Every language implementation MUST produce JSON conforming to this schema (cross-validated by golden-corpus tests). Fields added after spec_version 1.0.0 (source.path; per-page/section line coordinates; content.markdown / content.sentences / content.tables) are all OPTIONAL, so a 1.0.0-shaped output remains valid.",
   "type": "object",
   "required": ["spec_version", "source", "metadata", "content", "warnings", "extractor"],
   "additionalProperties": false,
@@ -36,6 +36,10 @@
         "filename": {
           "type": ["string", "null"],
           "description": "Original filename if available. Never used for MIME detection."
+        },
+        "path": {
+          "type": ["string", "null"],
+          "description": "Caller-supplied source path (absolute or relative), stored verbatim as metadata. Never opened, canonicalized, or used for MIME detection. Validated to reject NUL, ASCII control characters, and Unicode bidirectional-override characters (CVE-2021-42574). Since spec_version 1.2.0."
         }
       }
     },
@@ -71,7 +75,7 @@
     },
     "content": {
       "type": "object",
-      "description": "Extracted text. `text` is always present; `pages` and `sections` are present only when the format supports them.",
+      "description": "Extracted content. `text` is always present. `pages` / `sections` are present only when the format supports them. `markdown` / `sentences` / `tables` are present only when the caller opts in (emit_markdown / emit_sentences) or the format yields structured tables; each is null otherwise.",
       "required": ["text"],
       "additionalProperties": false,
       "properties": {
@@ -88,7 +92,17 @@
             "additionalProperties": false,
             "properties": {
               "index": { "type": "integer", "minimum": 0 },
-              "text":  { "type": "string" }
+              "text":  { "type": "string" },
+              "line_start": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "1-based line index of this page's first line within content.text. Null when it cannot be located. Since spec_version 1.2.0."
+              },
+              "line_end": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "1-based inclusive line index of this page's last line within content.text. Null when it cannot be located. Since spec_version 1.2.0."
+              }
             }
           }
         },
@@ -102,7 +116,82 @@
             "properties": {
               "heading": { "type": "string" },
               "level":   { "type": "integer", "minimum": 1, "maximum": 6 },
-              "text":    { "type": "string" }
+              "text":    { "type": "string" },
+              "line_start": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "1-based line index of this section's heading within content.text. Null when it cannot be located. Since spec_version 1.2.0."
+              },
+              "line_end": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "1-based inclusive line index of this section's last line within content.text. Null when it cannot be located. Since spec_version 1.2.0."
+              }
+            }
+          }
+        },
+        "markdown": {
+          "type": ["string", "null"],
+          "description": "Sanitized whole-document Markdown rendering, populated only when the caller passes emit_markdown=true and the format has structure to convert. Null otherwise. The producer applies a tag/attribute denylist, a URL scheme allowlist (http, https, mailto, tel), and structural DoS caps before emitting; see the reference implementation's SECURITY.md. Since spec_version 1.2.0."
+        },
+        "sentences": {
+          "type": ["array", "null"],
+          "description": "Deterministic sentence tokenization with exact character + line coordinates, populated only when the caller passes emit_sentences=true. Null when not requested; an empty array means 'requested, but the document yielded no sentences'. Since spec_version 1.2.0.",
+          "items": {
+            "type": "object",
+            "required": ["index", "text", "char_start", "char_end", "line_start", "line_end"],
+            "additionalProperties": false,
+            "properties": {
+              "index":      { "type": "integer", "minimum": 0, "description": "Monotonic 0-based index within the document." },
+              "text":       { "type": "string", "description": "Sentence text; content.text[char_start:char_end] == text." },
+              "char_start": { "type": "integer", "minimum": 0 },
+              "char_end":   { "type": "integer", "minimum": 0 },
+              "line_start": { "type": "integer", "minimum": 1, "description": "1-based line index into content.text." },
+              "line_end":   { "type": "integer", "minimum": 1, "description": "1-based inclusive line index into content.text." },
+              "page_index":    { "type": ["integer", "null"], "minimum": 0, "description": "0-based page index; non-null iff content.pages is present." },
+              "page_number":   { "type": ["integer", "null"], "minimum": 1, "description": "1-based page number == page_index + 1; non-null iff content.pages is present." },
+              "section_index": { "type": ["integer", "null"], "minimum": 0, "description": "Index into content.sections for the enclosing section, or null." }
+            }
+          }
+        },
+        "tables": {
+          "type": ["array", "null"],
+          "description": "Structured tables detected in the document. Null when the format has no table support or none were detected. Since spec_version 1.1.0.",
+          "items": {
+            "type": "object",
+            "required": ["client_table_hint", "title", "headers", "rows"],
+            "additionalProperties": false,
+            "properties": {
+              "client_table_hint": {
+                "type": "string",
+                "description": "Stable extractor-supplied correlation label (e.g. 'pdf_p3_t0'). NOT a canonical id and NOT a security boundary — downstream consumers derive a canonical table_id server-side."
+              },
+              "title":   { "type": ["string", "null"] },
+              "headers": {
+                "type": "array",
+                "description": "Column headers; cells are NFC-normalized and capped at 1024 chars.",
+                "items": { "type": "string" }
+              },
+              "rows": {
+                "type": "array",
+                "description": "Data rows. Each row has the same length as headers (short rows padded with '', long rows truncated, with a warning).",
+                "items": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
+              },
+              "page": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "1-based page number the table was found on (PDF), or null."
+              },
+              "bbox": {
+                "type": ["array", "null"],
+                "description": "Bounding box (x0, y0, x1, y1) in the page coordinate system when available, else null.",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": { "type": "number" }
+              }
             }
           }
         }
@@ -110,7 +199,7 @@
     },
     "warnings": {
       "type": "array",
-      "description": "Non-fatal issues encountered during extraction (e.g. 'page 7 had an unrecognized font', 'macros stripped'). Empty array when none.",
+      "description": "Non-fatal issues encountered during extraction (e.g. 'page 7 had an unrecognized font', 'macros stripped'). Empty array when none. Entries are counted aggregates or fixed-condition descriptions — never substrings of the input.",
       "items": { "type": "string" }
     },
     "extractor": {
